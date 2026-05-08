@@ -86,10 +86,25 @@ def generate_launch_description():
                 'use_sim_time': LaunchConfiguration('use_sim_time'),
                 'sync_queue_size': 50,
                 'topic_queue_size': 50,
+                # Occupancy Grid generation for Nav2 and RMF
+                'Grid/FromDepth': False,  # Use LiDAR point cloud, not depth camera
+                'Grid/3D': False,  # Generate 2D occupancy grid
+                'Grid/Resolution': 0.05,  # 5cm resolution
+                'Grid/RangeMax': 10.0,  # Max range for obstacle marking
+                'Grid/MaxObstacleHeight': 2.0,  # Points above this are not obstacles
+                'Grid/MinObstacleHeight': -0.1,  # Points below this are not obstacles
+                'Grid/MaxGroundHeight': 0.0,  # Ground threshold
+                'Grid/NoiseFilteringRadius': 0.0,
+                'Grid/NoiseFilteringMinNeighbors': 5,
+                'Grid/Scan2dMaxAngle': 0.0,  # Use full 3D cloud projected to 2D
+                # Map frame IDs
+                'map_frame_id': 'map',
+                'odom_frame_id': 'odom',
             }],
             remappings=[
                 ('scan_cloud', '/utlidar/cloud_deskewed'),
-                ('odom', '/utlidar/robot_odom')
+                ('odom', '/utlidar/robot_odom'),
+                ('grid_map', '/map'),  # Publish occupancy grid on /map topic for Nav2/RMF
             ]
         ),
 

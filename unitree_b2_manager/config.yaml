@@ -1,0 +1,74 @@
+# FLEET CONFIG =================================================================
+# RMF Fleet parameters for Unitree B2
+
+rmf_fleet:
+  name: "b2_fleet"
+  limits:
+    linear: [1.5, 0.5] # velocity, acceleration
+    angular: [1.0, 1.0] # velocity, acceleration
+  profile: # Robot profile is modelled as a circle
+    footprint: 0.5 # radius in m (B2 is approx 1m long, so 0.5m radius covers it)
+    vicinity: 0.8 # radius in m
+  reversible: True # B2 can walk backwards
+  battery_system:
+    voltage: 58.0 # V
+    capacity: 45.0 # Ahr
+    charging_current: 10.0 # A
+  mechanical_system:
+    mass: 50.0 # kg
+    moment_of_inertia: 10.0 #kgm^2
+    friction_coefficient: 0.22
+  ambient_system:
+    power: 100.0 # W
+  tool_system:
+    power: 0.0 # W
+  recharge_threshold: 0.20 # Battery level below which robots in this fleet will not operate
+  recharge_soc: 1.0 # Battery level to which robots in this fleet should be charged up to during recharging tasks
+  publish_fleet_state: 10.0 # Publish frequency for fleet state
+  account_for_battery_drain: True
+  task_capabilities: # Specify the types of RMF Tasks that robots in this fleet are capable of performing
+    loop: True
+    delivery: True
+  actions: ["teleop"]
+  finishing_request: "nothing" # [park, charge, nothing]
+  robots:
+    b2_robot:
+        charger: "charger_1"
+
+# GO2 NAV2 FLEET ================================================================
+# RMF Fleet parameters for Unitree GO2 using Nav2 navigation stack
+# Requires: unitree_go2_nav (RTAB-Map SLAM + Nav2) running on the robot
+
+rmf_fleet_go2_nav2:
+  name: "go2_nav2_fleet"
+  limits:
+    linear: [0.5, 0.5] # velocity, acceleration (GO2 is slower than B2)
+    angular: [1.0, 1.0] # velocity, acceleration
+  profile:
+    footprint: 0.3 # radius in m (GO2 is ~0.5m long, 0.3m radius covers it)
+    vicinity: 0.5 # radius in m
+  reversible: True
+  battery_system:
+    voltage: 28.8 # V (GO2 battery)
+    capacity: 15.0 # Ahr
+    charging_current: 5.0 # A
+  mechanical_system:
+    mass: 15.0 # kg (GO2 edu weight)
+    moment_of_inertia: 0.5 # kgm^2
+    friction_coefficient: 0.22
+  ambient_system:
+    power: 50.0 # W
+  tool_system:
+    power: 0.0 # W
+  recharge_threshold: 0.20
+  recharge_soc: 1.0
+  publish_fleet_state: 10.0
+  account_for_battery_drain: True
+  task_capabilities:
+    loop: True
+    delivery: True
+  actions: ["teleop"]
+  finishing_request: "nothing"
+  robots:
+    go2_robot:
+        charger: "go2_charger_1"
