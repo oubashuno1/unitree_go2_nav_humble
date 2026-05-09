@@ -37,7 +37,7 @@ rmf_fleet:
 
 # GO2 NAV2 FLEET ================================================================
 # RMF Fleet parameters for Unitree GO2 using Nav2 navigation stack
-# Requires: unitree_go2_nav (RTAB-Map SLAM + Nav2) running on the robot
+# Requires: unitree_go2_nav_humble (RTAB-Map SLAM + Nav2) running on the robot
 
 rmf_fleet_go2_nav2:
   name: "go2_nav2_fleet"

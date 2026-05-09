@@ -22,9 +22,18 @@ find_package(tf2_ros REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(yaml-cpp REQUIRED)
 find_package(rmf_task_msgs REQUIRED)
+find_package(unitree_go REQUIRED)
 
 # Unitree SDK 2
-set(UNITREE_SDK_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../unitree_sdk2-main")
+if(DEFINED ENV{UNITREE_SDK_PATH})
+  set(UNITREE_SDK_PATH "$ENV{UNITREE_SDK_PATH}")
+elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../unitree_sdk2-main")
+  set(UNITREE_SDK_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../unitree_sdk2-main")
+elseif(EXISTS "/home/boco/go2-edu/unitree_sdk2")
+  set(UNITREE_SDK_PATH "/home/boco/go2-edu/unitree_sdk2")
+else()
+  set(UNITREE_SDK_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../unitree_sdk2-main")
+endif()
 
 if(EXISTS "${UNITREE_SDK_PATH}")
   message(STATUS "Found Unitree SDK at ${UNITREE_SDK_PATH}")
@@ -69,6 +78,7 @@ ament_target_dependencies(unitree_b2_manager
   tf2_ros
   std_msgs
   yaml-cpp
+  unitree_go
 )
 
 # Set include directories for the new header files
@@ -106,12 +116,12 @@ target_link_libraries(unitree_b2_mock_api_robot
 
 
 # Install Unitree SDK shared libraries
-install(DIRECTORY "${UNITREE_SDK_PATH}/thirdparty/lib/${UNITREE_ARCH}/"
-  DESTINATION lib/${PROJECT_NAME}
-  FILES_MATCHING PATTERN "*.so*"
-)
-
 if(EXISTS "${UNITREE_SDK_PATH}")
+  install(DIRECTORY "${UNITREE_SDK_PATH}/thirdparty/lib/${UNITREE_ARCH}/"
+    DESTINATION lib/${PROJECT_NAME}
+    FILES_MATCHING PATTERN "*.so*"
+  )
+
   # Set RPATH so we don't need LD_LIBRARY_PATH
   set_target_properties(unitree_b2_manager PROPERTIES
     BUILD_WITH_INSTALL_RPATH TRUE

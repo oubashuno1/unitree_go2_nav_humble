@@ -23,11 +23,33 @@ void Go2Nav2Robot::init() {
     tf_buffer_ = std::make_shared<tf2_ros::Buffer>(node_->get_clock());
     tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
 
+    // Declare and read navigation mode parameter
+    node_->declare_parameter<std::string>("go2_nav2_navigation_mode", "navigate_to_pose");
+    std::string mode_str = node_->get_parameter("go2_nav2_navigation_mode").as_string();
+    if (mode_str == "follow_path") {
+        nav_mode_ = NavMode::FOLLOW_PATH;
+    } else if (mode_str == "navigate_to_pose") {
+        nav_mode_ = NavMode::NAVIGATE_TO_POSE;
+    } else {
+        RCLCPP_WARN(node_->get_logger(),
+            "Go2Nav2Robot: Invalid go2_nav2_navigation_mode '%s'. "
+            "Allowed values: 'navigate_to_pose', 'follow_path'. Falling back to 'navigate_to_pose'.",
+            mode_str.c_str());
+        nav_mode_ = NavMode::NAVIGATE_TO_POSE;
+    }
+
+    RCLCPP_INFO(node_->get_logger(),
+        "Go2Nav2Robot: Navigation mode = %s",
+        (nav_mode_ == NavMode::FOLLOW_PATH) ? "follow_path" : "navigate_to_pose");
+
     // Nav2 NavigateToPose action client
     nav_action_client_ = rclcpp_action::create_client<NavigateToPose>(node_, "navigate_to_pose");
 
+    // Nav2 FollowPath action client
+    follow_path_client_ = rclcpp_action::create_client<FollowPath>(node_, "follow_path");
+
     RCLCPP_INFO(node_->get_logger(),
-        "Go2Nav2Robot initialized. Waiting for Nav2 action server on 'navigate_to_pose'...");
+        "Go2Nav2Robot initialized. Waiting for Nav2 action servers...");
 
     // Timer to periodically update robot pose from TF
     pose_timer_ = node_->create_wall_timer(
@@ -40,6 +62,37 @@ void Go2Nav2Robot::init() {
                 robot_y_ = y;
                 robot_yaw_ = yaw;
                 pose_received_ = true;
+            }
+        });
+
+    // Subscribe to /lowstate for real battery data from Unitree GO2
+    lowstate_sub_ = node_->create_subscription<unitree_go::msg::LowState>(
+        "/lowstate",
+        rclcpp::SensorDataQoS(),
+        [this](const unitree_go::msg::LowState::SharedPtr msg) {
+            // BMS state of charge (percentage)
+            uint8_t soc = msg->bms_state.soc;
+            if (soc > 100) {
+                soc = 100;
+            }
+            battery_percent_.store(static_cast<double>(soc));
+
+            // Diagnostic fields
+            power_v_.store(msg->power_v);
+            power_a_.store(msg->power_a);
+            bms_status_.store(msg->bms_state.status);
+            bms_current_.store(msg->bms_state.current);
+            battery_data_received_.store(true);
+
+            // Log once on first battery data receipt
+            if (!battery_info_logged_.exchange(true)) {
+                RCLCPP_INFO(node_->get_logger(),
+                    "Go2Nav2Robot: Battery data received from /lowstate — soc=%u%%, "
+                    "power_v=%.2fV, power_a=%.2fA, bms_status=%u, bms_current=%d",
+                    static_cast<unsigned>(soc),
+                    msg->power_v, msg->power_a,
+                    static_cast<unsigned>(msg->bms_state.status),
+                    msg->bms_state.current);
             }
         });
 }
@@ -72,7 +125,7 @@ void Go2Nav2Robot::execute_path(
     const std::vector<rmf_fleet_msgs::msg::Location>& path,
     const std::string& task_id)
 {
-    std::lock_guard<std::mutex> lock(path_mutex_);
+    std::unique_lock<std::mutex> lock(path_mutex_);
 
     if (path.empty()) {
         RCLCPP_WARN(node_->get_logger(), "Go2Nav2Robot: Empty path received for task %s", task_id.c_str());
@@ -88,14 +141,17 @@ void Go2Nav2Robot::execute_path(
     nav_goal_aborted_ = false;
 
     RCLCPP_INFO(node_->get_logger(),
-        "Go2Nav2Robot: Starting path execution for task '%s' with %zu waypoints",
-        task_id.c_str(), path.size());
+        "Go2Nav2Robot: Starting path execution for task '%s' with %zu waypoints (mode=%s)",
+        task_id.c_str(), path.size(),
+        (nav_mode_ == NavMode::FOLLOW_PATH) ? "follow_path" : "navigate_to_pose");
 
-    // Send the first waypoint to Nav2
-    // Must unlock before calling send_next_waypoint which may take time
-    path_mutex_.unlock();
-    send_next_waypoint();
-    path_mutex_.lock();
+    // Must unlock before calling send methods which may take time
+    lock.unlock();
+    if (nav_mode_ == NavMode::FOLLOW_PATH) {
+        send_follow_path();
+    } else {
+        send_next_waypoint();
+    }
 }
 
 void Go2Nav2Robot::send_next_waypoint() {
@@ -167,7 +223,7 @@ void Go2Nav2Robot::goal_response_callback(
 void Go2Nav2Robot::result_callback(
     const GoalHandleNavigateToPose::WrappedResult& result)
 {
-    std::lock_guard<std::mutex> lock(path_mutex_);
+    std::unique_lock<std::mutex> lock(path_mutex_);
     nav_goal_active_ = false;
 
     switch (result.code) {
@@ -183,9 +239,8 @@ void Go2Nav2Robot::result_callback(
                 executing_path_ = false;
             } else {
                 // Send next waypoint — unlock first since send_next_waypoint needs the lock
-                path_mutex_.unlock();
+                lock.unlock();
                 send_next_waypoint();
-                path_mutex_.lock();
             }
             break;
 
@@ -219,21 +274,151 @@ void Go2Nav2Robot::feedback_callback(
         feedback->distance_remaining);
 }
 
+// ==================== FollowPath support ====================
+
+void Go2Nav2Robot::send_follow_path() {
+    std::lock_guard<std::mutex> lock(path_mutex_);
+
+    if (!executing_path_ || current_path_.empty()) {
+        return;
+    }
+
+    if (!follow_path_client_->wait_for_action_server(std::chrono::seconds(2))) {
+        RCLCPP_ERROR(node_->get_logger(),
+            "Nav2 action server 'follow_path' not available!");
+        executing_path_ = false;
+        return;
+    }
+
+    // Convert RMF path to nav_msgs::msg::Path
+    auto goal_msg = FollowPath::Goal();
+    goal_msg.path.header.frame_id = "map";
+    goal_msg.path.header.stamp = node_->now();
+
+    for (const auto& loc : current_path_) {
+        geometry_msgs::msg::PoseStamped pose;
+        pose.header = goal_msg.path.header;
+        pose.pose.position.x = loc.x;
+        pose.pose.position.y = loc.y;
+        pose.pose.position.z = 0.0;
+        double half_yaw = loc.yaw / 2.0;
+        pose.pose.orientation.z = std::sin(half_yaw);
+        pose.pose.orientation.w = std::cos(half_yaw);
+        goal_msg.path.poses.push_back(pose);
+    }
+
+    goal_msg.controller_id = "";  // Use default controller
+    goal_msg.goal_checker_id = "";  // Use default goal checker
+
+    auto send_goal_options = rclcpp_action::Client<FollowPath>::SendGoalOptions();
+    send_goal_options.goal_response_callback =
+        std::bind(&Go2Nav2Robot::follow_path_goal_response_callback, this, std::placeholders::_1);
+    send_goal_options.result_callback =
+        std::bind(&Go2Nav2Robot::follow_path_result_callback, this, std::placeholders::_1);
+    send_goal_options.feedback_callback =
+        std::bind(&Go2Nav2Robot::follow_path_feedback_callback, this,
+            std::placeholders::_1, std::placeholders::_2);
+
+    follow_path_goal_active_ = false;
+
+    RCLCPP_INFO(node_->get_logger(),
+        "Go2Nav2Robot: Sending FollowPath goal with %zu poses to Nav2 (task=%s)",
+        goal_msg.path.poses.size(), current_task_id_.c_str());
+
+    follow_path_client_->async_send_goal(goal_msg, send_goal_options);
+}
+
+void Go2Nav2Robot::follow_path_goal_response_callback(
+    const GoalHandleFollowPath::SharedPtr& goal_handle)
+{
+    if (!goal_handle) {
+        RCLCPP_ERROR(node_->get_logger(),
+            "Go2Nav2Robot: FollowPath goal was rejected by server");
+        std::lock_guard<std::mutex> lock(path_mutex_);
+        follow_path_goal_active_ = false;
+        nav_goal_aborted_ = true;
+        executing_path_ = false;
+    } else {
+        RCLCPP_INFO(node_->get_logger(), "Go2Nav2Robot: FollowPath goal accepted");
+        follow_path_goal_active_ = true;
+        follow_path_goal_handle_ = goal_handle;
+    }
+}
+
+void Go2Nav2Robot::follow_path_result_callback(
+    const GoalHandleFollowPath::WrappedResult& result)
+{
+    std::lock_guard<std::mutex> lock(path_mutex_);
+    follow_path_goal_active_ = false;
+    follow_path_goal_handle_.reset();
+
+    switch (result.code) {
+        case rclcpp_action::ResultCode::SUCCEEDED:
+            RCLCPP_INFO(node_->get_logger(),
+                "Go2Nav2Robot: FollowPath completed successfully for task '%s'",
+                current_task_id_.c_str());
+            current_path_index_ = current_path_.size();  // Mark all done
+            executing_path_ = false;
+            break;
+
+        case rclcpp_action::ResultCode::ABORTED:
+            RCLCPP_ERROR(node_->get_logger(),
+                "Go2Nav2Robot: FollowPath aborted for task '%s'",
+                current_task_id_.c_str());
+            nav_goal_aborted_ = true;
+            executing_path_ = false;
+            break;
+
+        case rclcpp_action::ResultCode::CANCELED:
+            RCLCPP_INFO(node_->get_logger(),
+                "Go2Nav2Robot: FollowPath was canceled");
+            executing_path_ = false;
+            break;
+
+        default:
+            RCLCPP_WARN(node_->get_logger(),
+                "Go2Nav2Robot: FollowPath ended with unknown result code");
+            nav_goal_aborted_ = true;
+            executing_path_ = false;
+            break;
+    }
+}
+
+void Go2Nav2Robot::follow_path_feedback_callback(
+    GoalHandleFollowPath::SharedPtr,
+    const std::shared_ptr<const FollowPath::Feedback> feedback)
+{
+    RCLCPP_DEBUG(node_->get_logger(),
+        "Go2Nav2Robot: FollowPath feedback — distance_to_goal: %.2f, speed: %.2f",
+        feedback->distance_to_goal,
+        feedback->speed);
+}
+
+// ==================== End FollowPath support ====================
+
 void Go2Nav2Robot::cancel_current_goal() {
     if (nav_goal_active_ && nav_action_client_) {
-        RCLCPP_INFO(node_->get_logger(), "Go2Nav2Robot: Canceling current Nav2 goal");
+        RCLCPP_INFO(node_->get_logger(), "Go2Nav2Robot: Canceling current NavigateToPose goal");
         nav_action_client_->async_cancel_all_goals();
         nav_goal_active_ = false;
+    }
+    if (follow_path_goal_active_ && follow_path_client_) {
+        RCLCPP_INFO(node_->get_logger(), "Go2Nav2Robot: Canceling current FollowPath goal");
+        follow_path_client_->async_cancel_all_goals();
+        follow_path_goal_active_ = false;
+        follow_path_goal_handle_.reset();
     }
 }
 
 void Go2Nav2Robot::stop() {
     RCLCPP_INFO(node_->get_logger(), "Go2Nav2Robot: Stop requested");
-    std::lock_guard<std::mutex> lock(path_mutex_);
-    executing_path_ = false;
-    current_path_.clear();
-    current_path_index_ = 0;
-    path_mutex_.unlock();
+
+    {
+        std::lock_guard<std::mutex> lock(path_mutex_);
+        executing_path_ = false;
+        current_path_.clear();
+        current_path_index_ = 0;
+    }
 
     cancel_current_goal();
 }
@@ -268,10 +453,15 @@ void Go2Nav2Robot::populate_state(rmf_fleet_msgs::msg::RobotState& state) {
 
     if (executing_path_) {
         std::lock_guard<std::mutex> lock(path_mutex_);
-        // Report remaining waypoints as the path
-        if (current_path_index_ < current_path_.size()) {
-            state.path = std::vector<rmf_fleet_msgs::msg::Location>(
-                current_path_.begin() + current_path_index_, current_path_.end());
+        if (nav_mode_ == NavMode::FOLLOW_PATH) {
+            // FollowPath: report the full path while executing
+            state.path = current_path_;
+        } else {
+            // NavigateToPose: report remaining waypoints
+            if (current_path_index_ < current_path_.size()) {
+                state.path = std::vector<rmf_fleet_msgs::msg::Location>(
+                    current_path_.begin() + current_path_index_, current_path_.end());
+            }
         }
         state.mode.mode = rmf_fleet_msgs::msg::RobotMode::MODE_MOVING;
     } else {
@@ -285,8 +475,6 @@ bool Go2Nav2Robot::is_connected() {
 }
 
 double Go2Nav2Robot::get_battery() {
-    // TODO: Integrate with Unitree SDK battery reading or a /battery topic
-    // For now return a static high value
     return battery_percent_.load();
 }
 
