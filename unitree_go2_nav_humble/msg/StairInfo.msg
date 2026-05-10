@@ -1,0 +1,6 @@
+bool detected
+float32 step_height
+float32 step_depth
+float32 stair_width
+int32 num_steps
+geometry_msgs/PoseStamped entrance_pose

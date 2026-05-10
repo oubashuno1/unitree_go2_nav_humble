@@ -6,8 +6,10 @@ if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
 endif()
 
 find_package(ament_cmake REQUIRED)
+find_package(ament_cmake_python REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_action REQUIRED)
+find_package(rclcpp_components REQUIRED)
 find_package(std_srvs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(tf2 REQUIRED)
@@ -19,6 +21,8 @@ find_package(nav_msgs REQUIRED)
 find_package(unitree_go2_nav_interfaces REQUIRED)
 find_package(unitree_api REQUIRED)
 find_package(unitree_go REQUIRED)
+find_package(PCL REQUIRED)
+find_package(rosidl_default_generators REQUIRED)
 
 include_directories(include)
 
@@ -37,15 +41,30 @@ ament_target_dependencies(high_level_ctrl
   rclcpp geometry_msgs unitree_api unitree_go unitree_go2_nav_interfaces
 )
 
+add_executable(stair_detector src/stair_detector.cpp)
+ament_target_dependencies(stair_detector
+  rclcpp geometry_msgs sensor_msgs PCL
+)
+rclcpp_components_register_node(stair_detector
+  PLUGIN "unitree_go2_nav_humble::StairDetector"
+  EXECUTABLE stair_detector
+)
+
+rosidl_generate_interfaces(${PROJECT_NAME}
+  "msg/StairInfo.msg"
+  DEPENDENCIES geometry_msgs
+)
+
 install(TARGETS
   odomTfPublisher
   navToPose
   high_level_ctrl
+  stair_detector
   DESTINATION lib/${PROJECT_NAME}
 )
 
 install(DIRECTORY
-  launch config
+  launch config msg
   DESTINATION share/${PROJECT_NAME}
 )
 

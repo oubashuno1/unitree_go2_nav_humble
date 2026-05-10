@@ -15,6 +15,14 @@ def generate_launch_description():
     scan_cloud_topic = LaunchConfiguration('scan_cloud_topic')
     odom_topic = LaunchConfiguration('odom_topic')
     start_unitree_wrapper = LaunchConfiguration('start_unitree_wrapper')
+    enable_stair_navigation = LaunchConfiguration('enable_stair_navigation')
+    stair_detection_enabled = LaunchConfiguration('stair_detection_enabled')
+    rl_model_path = LaunchConfiguration('rl_model_path')
+
+    # Default RL model path for stair navigation
+    default_rl_model_path = PathJoinSubstitution([
+        FindPackageShare('unitree_go2_nav_humble'), 'config', 'stairs.pt'
+    ])
 
     nav2_params = PathJoinSubstitution([
         FindPackageShare('unitree_go2_nav_humble'), 'config', 'nav2_humble_params.yaml'
@@ -25,12 +33,19 @@ def generate_launch_description():
         DeclareLaunchArgument('use_nav2_rviz', default_value='false'),
         DeclareLaunchArgument('start_localization', default_value='true'),
         DeclareLaunchArgument('start_unitree_wrapper', default_value='true'),
+        DeclareLaunchArgument('enable_stair_navigation', default_value='false'),
+        DeclareLaunchArgument('stair_detection_enabled', default_value='true'),
         DeclareLaunchArgument(
             'database_path',
             default_value=PathJoinSubstitution([EnvironmentVariable('HOME'), '.ros', 'go2_rtabmap.db']),
         ),
         DeclareLaunchArgument('scan_cloud_topic', default_value='/utlidar/cloud_deskewed'),
         DeclareLaunchArgument('odom_topic', default_value='/utlidar/robot_odom'),
+        DeclareLaunchArgument(
+            'rl_model_path',
+            default_value=default_rl_model_path,
+            description='Path to the RL stair navigation model'
+        ),
 
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(PathJoinSubstitution([
@@ -87,5 +102,43 @@ def generate_launch_description():
                 FindPackageShare('nav2_bringup'), 'launch', 'rviz_launch.py'
             ])),
             condition=IfCondition(use_nav2_rviz),
+        ),
+
+        # Stair detector node (conditionally launched)
+        Node(
+            package='unitree_go2_nav_humble',
+            executable='stair_detector',
+            name='stair_detector',
+            output='screen',
+            parameters=[{
+                'use_sim_time': use_sim_time,
+                'enable_stair_detection': stair_detection_enabled,
+            }],
+            condition=IfCondition(stair_detection_enabled),
+        ),
+
+        # Navigation mode manager node (conditionally launched when stair navigation enabled)
+        Node(
+            package='unitree_go2_nav_humble',
+            executable='navigation_mode_manager',
+            name='navigation_mode_manager',
+            output='screen',
+            parameters=[{
+                'use_sim_time': use_sim_time,
+            }],
+            condition=IfCondition(enable_stair_navigation),
+        ),
+
+        # RL stair navigation node (when stair navigation is enabled)
+        Node(
+            package='unitree_go2_nav_humble',
+            executable='rl_stair_navigation',
+            name='rl_stair_navigation',
+            output='screen',
+            parameters=[{
+                'use_sim_time': use_sim_time,
+                'model_path': rl_model_path,
+            }],
+            condition=IfCondition(enable_stair_navigation),
         ),
     ])

@@ -8,7 +8,8 @@
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
-
+  <buildtool_depend>rosidl_default_generators</buildtool_depend>
+  <build_export_depend>rosidl_default_runtime</build_export_depend>
   <depend>ros2launch</depend>
   <depend>rclcpp</depend>
   <depend>rclcpp_action</depend>
@@ -23,6 +24,10 @@
   <depend>unitree_go2_nav_interfaces</depend>
   <depend>unitree_api</depend>
   <depend>unitree_go</depend>
+  <depend>libpcl-dev</depend>
+  <depend>pcl_conversions</depend>
+  <depend>rclcpp_components</depend>
+  <depend>rosidl_default_generators</depend>
 
   <exec_depend>nav2_bringup</exec_depend>
   <exec_depend>nav2_map_server</exec_depend>

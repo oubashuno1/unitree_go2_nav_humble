@@ -1,0 +1,73 @@
+# Stair Navigation Parameters Configuration
+# Unitree GO2 Robot - Navigation Stack for Stair Climbing
+
+# =============================================================================
+# STAIR DETECTION PARAMETERS
+# =============================================================================
+
+stair_detector:
+  ros__parameters:
+    # Minimum number of steps to detect as a stair
+    min_steps: 3
+
+    # Step height detection range (meters)
+    step_height_min: 0.12
+    step_height_max: 0.25
+
+    # Step depth detection range (meters)
+    step_depth_min: 0.25
+    step_depth_max: 0.40
+
+    # Minimum width of stair (meters)
+    stair_width_min: 0.8
+
+    # Detection update frequency (Hz)
+    detection_frequency: 5.0
+
+    # Point cloud input topic
+    point_cloud_topic: "/utlidar/cloud_deskewed"
+
+# =============================================================================
+# NAVIGATION MODE MANAGER PARAMETERS
+# =============================================================================
+
+navigation_mode_manager:
+  ros__parameters:
+    # Distance to approach stairs before transitioning (meters)
+    stair_approach_distance: 1.0
+
+    # Maximum time to complete mode transition (seconds)
+    transition_timeout: 10.0
+
+    # Minimum battery percentage required for stair navigation
+    min_battery_for_stairs: 30.0
+
+    # Maximum velocity allowed during transition (m/s)
+    max_velocity_for_transition: 0.3
+
+# =============================================================================
+# RL STAIR NAVIGATION PARAMETERS
+# =============================================================================
+
+rl_stair_navigation:
+  ros__parameters:
+    # Path to trained RL model weights
+    model_path: "config/stairs.pt"
+
+    # Policy update rate (Hz)
+    policy_rate: 50.0
+
+    # Motor control rate (Hz)
+    motor_rate: 500.0
+
+    # Proportional gain factor for velocity control
+    kp_factor: 1.0
+
+    # Derivative gain factor for velocity control
+    kd_factor: 1.0
+
+    # Maximum step angle in radians per control cycle
+    max_step_rad: 0.1
+
+    # Maximum time to wait for command response (seconds)
+    command_timeout: 0.5
